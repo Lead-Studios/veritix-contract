@@ -6,6 +6,7 @@
 //! done directly inside `as_contract`.
 
 use soroban_sdk::testutils::{Address as _, Ledger, LedgerInfo};
+use soroban_sdk::token::StellarAssetClient;
 use soroban_sdk::{contract, contractimpl, Address, Env};
 
 use crate::balance;
@@ -48,11 +49,22 @@ impl DisputeHarness {
     }
 }
 
-fn escrow(e: &Env, depositor: &Address, beneficiary: &Address, amount: i128) -> EscrowRecord {
+fn escrow(
+    e: &Env,
+    cid: &Address,
+    depositor: &Address,
+    beneficiary: &Address,
+    amount: i128,
+) -> EscrowRecord {
+    let token = e
+        .register_stellar_asset_contract_v2(Address::generate(e))
+        .address();
+    StellarAssetClient::new(e, &token).mint(cid, &amount);
+
     EscrowRecord {
         depositor: depositor.clone(),
         beneficiary: beneficiary.clone(),
-        token: Address::generate(e),
+        token,
         amount,
         deadline_ledger: e.ledger().sequence() + 1_000,
         status: EscrowStatus::Active,
@@ -134,7 +146,7 @@ fn seed_full(
     beneficiary: &Address,
     id: u32,
 ) {
-    seed_escrow(e, cid, id, &escrow(e, depositor, beneficiary, 100), 100);
+    seed_escrow(e, cid, id, &escrow(e, cid, depositor, beneficiary, 100), 100);
     credit(e, cid, depositor, 100);
     client.raise_dispute(depositor, &id, &Some(resolver.clone()));
 }
@@ -147,7 +159,7 @@ fn raise_dispute_opens_and_views_agree() {
         &e,
         &cid,
         id,
-        &escrow(&e, &depositor, &beneficiary, 100),
+        &escrow(&e, &cid, &depositor, &beneficiary, 100),
         100,
     );
 
@@ -177,7 +189,7 @@ fn raise_dispute_twice_rejects() {
         &e,
         &cid,
         id,
-        &escrow(&e, &depositor, &beneficiary, 100),
+        &escrow(&e, &cid, &depositor, &beneficiary, 100),
         100,
     );
 
@@ -305,7 +317,7 @@ fn resolve_dispute_rejects_a_stranger_resolver() {
         &e,
         &cid,
         id,
-        &escrow(&e, &depositor, &beneficiary, 100),
+        &escrow(&e, &cid, &depositor, &beneficiary, 100),
         100,
     );
     client.raise_dispute(&depositor, &id, &Some(Address::generate(&e)));
@@ -410,7 +422,7 @@ fn party_cannot_arbitrate_own_dispute() {
         &e,
         &cid,
         id,
-        &escrow(&e, &depositor, &beneficiary, 100),
+        &escrow(&e, &cid, &depositor, &beneficiary, 100),
         100,
     );
     client.raise_dispute(&depositor, &id, &Some(depositor.clone()));
