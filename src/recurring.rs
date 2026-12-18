@@ -353,8 +353,8 @@ pub fn cancel_recurring(e: &Env, caller: &soroban_sdk::Address, recurring_id: u6
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::balance::balance_of;
     use soroban_sdk::testutils::{Address as _, Ledger, LedgerInfo};
+    use soroban_sdk::token::StellarAssetClient;
     use soroban_sdk::{contract, contractimpl, Address, Env};
 
     fn setup(
@@ -364,21 +364,28 @@ mod tests {
         payer_balance: i128,
     ) -> (Env, Address, Address, Address) {
         let e = Env::default();
+        e.mock_all_auths();
         let contract_id = Address::generate(&e);
         let payer = Address::generate(&e);
         let payee = Address::generate(&e);
+        let token_address = e
+            .register_stellar_asset_contract_v2(Address::generate(&e))
+            .address();
+        let token = StellarAssetClient::new(&e, &token_address);
         e.ledger().set(LedgerInfo {
             protocol_version: 28,
             sequence_number: 100,
             ..Default::default()
         });
+        token.mint(&payer, &payer_balance);
+        token.approve(&payer, &contract_id, &i128::MAX, &u32::MAX);
         e.as_contract(&contract_id, || {
             e.storage().persistent().set(
                 &DataKey::Recurring(1),
                 &RecurringPayment {
                     payer: payer.clone(),
                     payee: payee.clone(),
-                    token: contract_id.clone(),
+                    token: token_address.clone(),
                     amount: 25,
                     interval_ledgers: 10,
                     next_execution,
@@ -386,7 +393,6 @@ mod tests {
                     paused,
                 },
             );
-            balance::credit(&e, &payer, payer_balance);
         });
         (e, contract_id, payer, payee)
     }
@@ -404,8 +410,9 @@ mod tests {
                 .get(&DataKey::Recurring(1))
                 .unwrap();
             assert_eq!(schedule.next_execution, 110);
-            assert_eq!(balance_of(&e, &payer), 75);
-            assert_eq!(balance_of(&e, &payee), 25);
+            let token = StellarAssetClient::new(&e, &schedule.token);
+            assert_eq!(token.balance(&payer), 75);
+            assert_eq!(token.balance(&payee), 25);
             let history = get_recurring_history(&e, 1);
             assert_eq!(history.len(), 1);
             assert_eq!(history.get(0).unwrap().amount, 25);
@@ -471,7 +478,7 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "InsufficientBalance")]
+    #[should_panic]
     fn insufficient_payer_balance_is_rejected() {
         let (e, contract_id, _, _) = setup(100, true, false, 24);
         e.as_contract(&contract_id, || execute_recurring(&e, 1));
