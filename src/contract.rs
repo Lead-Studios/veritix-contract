@@ -1,6 +1,7 @@
 use crate::metadata::{self, TokenMetadata};
 use crate::storage_types::{
-    bump_instance, DataKey, EscrowRecord, RecurringExecution, RecurringPayment,
+    bump_instance, DataKey, DisputeRecord, EscrowRecord, MultiEscrowRecord, RecurringExecution,
+    RecurringPayment,
 };
 use crate::{admin, allowance, balance, escrow, fee, recurring, whitelist};
 use soroban_sdk::{contract, contractimpl, Address, Env, String, Vec};
@@ -21,6 +22,8 @@ fn initialize_state(e: &Env, admin_addr: &Address, meta: &TokenMetadata) {
 
 #[contractimpl]
 impl VeriTixPay {
+    // ---- Initialization -------------------------------------------------
+
     /// Sets the admin and the default token metadata.
     ///
     /// One-shot: a second call is rejected rather than silently replacing the
@@ -33,6 +36,7 @@ impl VeriTixPay {
 
     /// Sets the admin, default metadata, and a hard supply cap.
     pub fn initialize_with_max_supply(e: Env, admin_addr: Address, max_supply: i128) {
+        bump_instance(&e);
         initialize_state(&e, &admin_addr, &metadata::defaults(&e));
         admin::set_max_supply(&e, max_supply);
     }
@@ -57,14 +61,18 @@ impl VeriTixPay {
         );
     }
 
+    // ---- Admin & Compliance ---------------------------------------------
+
     /// Sets whether `account` is authorized to move tokens. Admin-only.
     pub fn set_authorized(e: Env, admin_addr: Address, account: Address, authorized: bool) {
+        bump_instance(&e);
         admin::check_admin(&e, &admin_addr);
         crate::authorization::set_authorized(&e, &account, authorized);
     }
 
     /// Whether `account` is authorized to move tokens.
     pub fn is_authorized(e: Env, account: Address) -> bool {
+        bump_instance(&e);
         crate::authorization::is_authorized(&e, &account)
     }
 
@@ -152,18 +160,63 @@ impl VeriTixPay {
 
     /// Adds `account` to the whitelist. Admin-only.
     pub fn add_to_whitelist(e: Env, admin_addr: Address, account: Address) {
+        bump_instance(&e);
         whitelist::add_to_whitelist(&e, &admin_addr, &account);
     }
 
     /// Removes `account` from the whitelist. Admin-only.
     pub fn remove_from_whitelist(e: Env, admin_addr: Address, account: Address) {
+        bump_instance(&e);
         whitelist::remove_from_whitelist(&e, &admin_addr, &account);
     }
 
     /// Whether `account` is whitelisted.
     pub fn is_whitelisted(e: Env, account: Address) -> bool {
+        bump_instance(&e);
         whitelist::is_whitelisted(&e, &account)
     }
+
+    /// Returns the current whitelist nonce for `admin`.
+    pub fn get_whitelist_nonce(e: Env, admin: Address) -> u64 {
+        bump_instance(&e);
+        crate::whitelist_signed::get_nonce(&e, &admin)
+    }
+
+    /// Sets the protocol fee and its treasury. Admin-only.
+    ///
+    /// Authorization is enforced by `fee::set_protocol_fee`.
+    pub fn set_protocol_fee(e: Env, admin_addr: Address, fee_bps: u32, treasury: Address) {
+        bump_instance(&e);
+        fee::set_protocol_fee(&e, &admin_addr, fee_bps, &treasury);
+    }
+
+    /// Pauses or resumes all token movement. Admin-only (#1261).
+    pub fn set_paused(e: Env, admin_addr: Address, paused: bool) {
+        bump_instance(&e);
+        admin::check_admin(&e, &admin_addr);
+        crate::control::set_paused(&e, paused);
+    }
+
+    /// Whether the contract is currently paused.
+    pub fn is_paused(e: Env) -> bool {
+        bump_instance(&e);
+        crate::control::is_paused(&e)
+    }
+
+    /// Freezes or thaws `account` so it cannot move tokens. Admin-only.
+    pub fn set_frozen(e: Env, admin_addr: Address, account: Address, frozen: bool) {
+        bump_instance(&e);
+        admin::check_admin(&e, &admin_addr);
+        crate::control::set_frozen(&e, &account, frozen);
+    }
+
+    /// Whether `account` is frozen.
+    pub fn is_frozen(e: Env, account: Address) -> bool {
+        bump_instance(&e);
+        crate::control::is_frozen(&e, &account)
+    }
+
+    // ---- Token Metadata, Supply & Balances ------------------------------
 
     /// The token name.
     pub fn name(e: Env) -> String {
@@ -199,40 +252,6 @@ impl VeriTixPay {
     pub fn max_supply(e: Env) -> i128 {
         bump_instance(&e);
         balance::max_supply(&e)
-    }
-
-    /// Sets the protocol fee and its treasury. Admin-only.
-    ///
-    /// Authorization is enforced by `fee::set_protocol_fee`.
-    pub fn set_protocol_fee(e: Env, admin_addr: Address, fee_bps: u32, treasury: Address) {
-        bump_instance(&e);
-        fee::set_protocol_fee(&e, &admin_addr, fee_bps, &treasury);
-    }
-
-    /// Pauses or resumes all token movement. Admin-only (#1261).
-    pub fn set_paused(e: Env, admin_addr: Address, paused: bool) {
-        bump_instance(&e);
-        admin::check_admin(&e, &admin_addr);
-        crate::control::set_paused(&e, paused);
-    }
-
-    /// Whether the contract is currently paused.
-    pub fn is_paused(e: Env) -> bool {
-        bump_instance(&e);
-        crate::control::is_paused(&e)
-    }
-
-    /// Freezes or thaws `account` so it cannot move tokens. Admin-only.
-    pub fn set_frozen(e: Env, admin_addr: Address, account: Address, frozen: bool) {
-        bump_instance(&e);
-        admin::check_admin(&e, &admin_addr);
-        crate::control::set_frozen(&e, &account, frozen);
-    }
-
-    /// Whether `account` is frozen.
-    pub fn is_frozen(e: Env, account: Address) -> bool {
-        bump_instance(&e);
-        crate::control::is_frozen(&e, &account)
     }
 
     /// All addresses currently holding a non-zero balance (#1260).
@@ -463,6 +482,8 @@ impl VeriTixPay {
         escrow::admin_settle(&e, &admin, escrow_id, &winner);
     }
 
+    // ---- Disputes -------------------------------------------------------
+
     /// Raises a dispute over `escrow_id`, freezing it until a ruling is final.
     pub fn raise_dispute(e: Env, claimant: Address, escrow_id: u32, resolver: Option<Address>) {
         bump_instance(&e);
@@ -476,10 +497,56 @@ impl VeriTixPay {
     }
 
     /// The dispute record for `escrow_id`.
-    pub fn get_dispute(e: Env, escrow_id: u32) -> crate::storage_types::DisputeRecord {
+    pub fn get_dispute(e: Env, escrow_id: u32) -> DisputeRecord {
         bump_instance(&e);
         crate::dispute::get_dispute(&e, escrow_id)
     }
+
+    /// The arbiter picks a winner: records the ruling and opens the appeal
+    /// window; a second call after the window lapses settles and pays.
+    pub fn resolve_dispute(e: Env, resolver: Address, escrow_id: u32, winner: Address) {
+        bump_instance(&e);
+        crate::dispute::resolve_dispute(&e, resolver, escrow_id, winner);
+    }
+
+    /// The losing party escalates a ruling within the appeal window.
+    pub fn appeal_dispute(e: Env, caller: Address, escrow_id: u32) {
+        bump_instance(&e);
+        crate::dispute::appeal_dispute(&e, &caller, escrow_id);
+    }
+
+    /// The final, unappealable ruling: settles the escrow and pays the winner.
+    pub fn resolve_appeal(e: Env, resolver: Address, escrow_id: u32, winner: Address) {
+        bump_instance(&e);
+        crate::dispute::resolve_appeal(&e, resolver, escrow_id, winner);
+    }
+
+    /// Sets the global dispute arbiter (resolver) used to settle disputes.
+    ///
+    /// Admin-only. Disputes need a designated resolver before any of them can
+    /// be settled.
+    pub fn set_arbiter(e: Env, admin: Address, arbiter: Address) {
+        bump_instance(&e);
+        crate::dispute::set_arbiter(&e, &admin, &arbiter);
+    }
+
+    /// The configured dispute arbiter.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `ArbiterNotSet` when no arbiter has been configured.
+    pub fn get_arbiter(e: Env) -> Address {
+        bump_instance(&e);
+        crate::dispute::get_arbiter(&e)
+    }
+
+    /// Returns `(open_count, resolved_count, expired_count)` across all disputes.
+    pub fn dispute_stats(e: Env) -> (u32, u32, u32) {
+        bump_instance(&e);
+        crate::dispute_stats::dispute_stats(&e)
+    }
+
+    // ---- Recurring Payments ---------------------------------------------
 
     /// The retained successful charge history for a recurring schedule.
     pub fn get_recurring_history(e: Env, recurring_id: u64) -> Vec<RecurringExecution> {
@@ -489,11 +556,13 @@ impl VeriTixPay {
 
     /// Reads a recurring schedule by id.
     pub fn get_recurring(e: Env, recurring_id: u64) -> RecurringPayment {
+        bump_instance(&e);
         recurring::get_recurring(&e, recurring_id)
     }
 
     /// Whether the recurring schedule at `recurring_id` is active and not paused.
     pub fn is_recurring_active(e: Env, recurring_id: u64) -> bool {
+        bump_instance(&e);
         recurring::is_recurring_active(&e, recurring_id)
     }
 
@@ -528,25 +597,6 @@ impl VeriTixPay {
         recurring::recurring_count_for_payee(&e, &payee)
     }
 
-    /// The arbiter picks a winner: records the ruling and opens the appeal
-    /// window; a second call after the window lapses settles and pays.
-    pub fn resolve_dispute(e: Env, resolver: Address, escrow_id: u32, winner: Address) {
-        bump_instance(&e);
-        crate::dispute::resolve_dispute(&e, resolver, escrow_id, winner);
-    }
-
-    /// The losing party escalates a ruling within the appeal window.
-    pub fn appeal_dispute(e: Env, caller: Address, escrow_id: u32) {
-        bump_instance(&e);
-        crate::dispute::appeal_dispute(&e, &caller, escrow_id);
-    }
-
-    /// The final, unappealable ruling: settles the escrow and pays the winner.
-    pub fn resolve_appeal(e: Env, resolver: Address, escrow_id: u32, winner: Address) {
-        bump_instance(&e);
-        crate::dispute::resolve_appeal(&e, resolver, escrow_id, winner);
-    }
-
     /// Executes one due charge from an authorised recurring payment.
     pub fn execute_recurring(e: Env, recurring_id: u64) {
         bump_instance(&e);
@@ -575,7 +625,7 @@ impl VeriTixPay {
     /// Panics with `ArbiterNotSet` when no arbiter has been configured.
     pub fn get_arbiter(e: Env) -> Address {
         bump_instance(&e);
-        crate::dispute::get_arbiter(&e)
+        recurring::cancel_recurring(&e, &caller, recurring_id);
     }
 
     // ---- Multi-escrow ---------------------------------------------------
@@ -589,8 +639,8 @@ impl VeriTixPay {
         e: Env,
         depositor: Address,
         token: Address,
-        beneficiaries: soroban_sdk::Vec<Address>,
-        amounts: soroban_sdk::Vec<i128>,
+        beneficiaries: Vec<Address>,
+        amounts: Vec<i128>,
         total: i128,
     ) -> u64 {
         bump_instance(&e);
@@ -602,10 +652,7 @@ impl VeriTixPay {
     /// # Panics
     ///
     /// Panics when no multi-escrow exists at `multi_escrow_id`.
-    pub fn get_multi_escrow(
-        e: Env,
-        multi_escrow_id: u64,
-    ) -> crate::storage_types::MultiEscrowRecord {
+    pub fn get_multi_escrow(e: Env, multi_escrow_id: u64) -> MultiEscrowRecord {
         bump_instance(&e);
         crate::multi_escrow::record(&e, multi_escrow_id)
     }
@@ -641,6 +688,8 @@ impl VeriTixPay {
         crate::multi_escrow::refund(&e, &caller, multi_escrow_id);
     }
 
+    // ---- Batch, Distribution, Emergency & Splits ------------------------
+
     /// Admin-gated batch minting that returns the total minted.
     pub fn mint_batch(e: Env, admin: Address, mints: Vec<(Address, i128)>) -> i128 {
         bump_instance(&e);
@@ -654,6 +703,7 @@ impl VeriTixPay {
 
     /// Admin-gated airdrop distributed evenly across current holders.
     pub fn airdrop(e: Env, admin: Address, token: Address, total_amount: i128) {
+        bump_instance(&e);
         crate::airdrop::airdrop(&e, &admin, &token, total_amount);
     }
 
@@ -665,6 +715,7 @@ impl VeriTixPay {
         total: i128,
         holders: Vec<Address>,
     ) {
+        bump_instance(&e);
         crate::dividend::distribute_dividend(&e, &admin, snapshot_id, total, holders);
     }
 
@@ -859,7 +910,7 @@ mod tests {
     #[test]
     fn release_marks_the_escrow_released_and_settled() {
         let f = Fixture::new();
-        let (_depositor, _beneficiary, _token_address, _token, id) = f.escrow(1_000);
+        let (_depositor, beneficiary, _token_address, token, id) = f.escrow(1_000);
 
         f.client.release_escrow(&f.admin, &id);
 
@@ -870,7 +921,7 @@ mod tests {
     #[test]
     fn release_decrements_the_locked_value() {
         let f = Fixture::new();
-        let (_depositor, _beneficiary, token_address, _token, id) = f.escrow(1_000);
+        let (_depositor, beneficiary, token_address, _token, id) = f.escrow(1_000);
 
         f.client.release_escrow(&f.admin, &id);
 

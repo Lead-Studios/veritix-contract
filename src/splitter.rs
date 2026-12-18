@@ -239,7 +239,7 @@ pub fn split_to_escrow(
     }
 
     split.distributed = true;
-    e.storage().persistent().set(&key, &split);
+    save_split(e, split_id, &split);
 
     let mut ids = Vec::new(e);
     let last = split.shares.len().saturating_sub(1);
@@ -280,6 +280,7 @@ mod tests {
     fn replaces_recipient_without_changing_share() {
         let e = Env::default();
         e.mock_all_auths();
+        let contract_id = e.register(SplitterHarness, ());
         let sender = Address::generate(&e);
         let old = Address::generate(&e);
         let other = Address::generate(&e);
@@ -323,6 +324,7 @@ mod tests {
     fn refuses_replacement_after_distribution() {
         let e = Env::default();
         e.mock_all_auths();
+        let contract_id = e.register(SplitterHarness, ());
         let sender = Address::generate(&e);
         let old = Address::generate(&e);
 
