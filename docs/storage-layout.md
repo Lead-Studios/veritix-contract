@@ -20,17 +20,42 @@ Reserve **instance** storage for small, bounded configuration so contract-wide r
 | `DataKey` variant | Description | Durability |
 | --- | --- | --- |
 | `Admin` | Address holding admin authority. | Instance |
-| `PendingAdmin` | Candidate address for a two-step ownership transfer, if any. | Persistent |
-| `AdminActiveAfterLedger` | Ledger number from which `PendingAdmin` becomes active. | Persistent |
-| `ClawbackCosigner` | Second signer required alongside the admin for clawbacks. | Persistent |
-| `InitializedAtLedger` | Ledger at which the contract was initialized. | Instance |
-| `Paused` | Contract-wide pause flag. | Instance |
-| `WhitelistEnabled` | Whether holder whitelist enforcement is enabled. | Instance |
-| `Frozen(Address)` | Whether an account is frozen and blocked from moving tokens. | Persistent |
-| `Authorized(Address)` | Authorization override for an account (absent means authorized). | Persistent |
-| `Arbiter` | Globally configured dispute resolver address. | Persistent |
-
-### Supply, balances & metadata
+| `PendingAdmin` | The administrator nominated by a two-step ownership transfer, if any. | Persistent |
+| `AdminActiveAfterLedger` | The ledger from which `PendingAdmin` becomes the active `Admin`. | Persistent |
+| `ClawbackCosigner` | The second signer required alongside the admin for a clawback. | Persistent |
+| `InitializedAtLedger` | The ledger at which the contract was initialized. | Instance |
+| `Balance(Address)` | Token balance of a single account. | Persistent |
+| `BalanceOf(Address)` | Token balance key used by the balance module. | Persistent |
+| `Allowance(Address, Address)` | Spending allowance granted by `owner` to `spender`. | Persistent |
+| `AllowanceSpenders(Address)` | The spenders an owner currently has an allowance with, in grant order. | Persistent |
+| `EscrowLocked(Address)` | The portion of an account's balance held by an active escrow. | Persistent |
+| `Paused` | Whether the whole contract is paused. | Instance |
+| `WhitelistEnabled` | Whether token holders must be whitelisted. | Instance |
+| `Frozen(Address)` | Whether an account is frozen and cannot move tokens. | Persistent |
+| `Authorized(Address)` | Whether an account is authorized to move tokens. Absent means authorized. | Persistent |
+| `TotalSupply` | Total tokens in circulation. | Instance |
+| `MaxSupply` | Hard supply cap. Unset or 0 means supply is uncapped. | Instance |
+| `Name` | The token name. | Persistent |
+| `Symbol` | The token symbol. | Persistent |
+| `Decimals` | The number of decimals the token uses. | Persistent |
+| `ProtocolFeeBps` | The configured protocol fee, in basis points. | Persistent |
+| `ProtocolFeeTreasury` | The treasury address receiving protocol fees. | Persistent |
+| `Escrow(u64)` | An escrow held under its id, for lifecycle and settlement tracking. | Persistent |
+| `EscrowRecord(u32)` | An escrow record held under its id. | Persistent |
+| `EscrowCount` | Number of escrows created so far (also the next escrow id). | Persistent |
+| `EscrowValueLocked(Address)` | Total token amount still held across all active escrows for a given token. | Persistent |
+| `Split(u64)` | A payment split held under its id. | Persistent |
+| `RecurringHistory(u64)` | The retained execution history for a recurring schedule. | Persistent |
+| `PayerRecurrings(Address)` | Recurring schedule ids indexed by payer. | Persistent |
+| `PayeeRecurrings(Address)` | Recurring schedule ids indexed by payee. | Persistent |
+| `Dispute(u64)` | The dispute record open over an escrow, keyed by escrow id. | Persistent |
+| `Recurring(u64)` | An authorised recurring payment, keyed by recurring payment id. | Persistent |
+| `RecurringCount` | Number of recurring schedules created so far (also the next id). | Persistent |
+| `Arbiter` | The globally configured dispute arbiter (resolver). | Persistent |
+| `MultiEscrow(u64)` | A multi-beneficiary escrow held under its id. | Persistent |
+| `MultiEscrowCount` | Number of multi-escrows created so far (also the next id). | Persistent |
+| `Counter(Address)` | A monotonically increasing per-address counter. | Persistent |
+| `Snapshot(u64, Address)` | A holder's snapshot balance under a given snapshot id. | Persistent |
 
 | `DataKey` variant | Description | Durability |
 | --- | --- | --- |
