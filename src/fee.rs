@@ -1,6 +1,6 @@
 //! Protocol fee management and calculation.
 
-use crate::storage_types::DataKey;
+use crate::storage_types::{bump_persistent, DataKey};
 use soroban_sdk::{Address, Env};
 
 /// Maximum allowed protocol fee basis points (10% = 1_000 bps).
@@ -8,15 +8,24 @@ pub const MAX_FEE_BPS: u32 = 1_000;
 
 /// The configured protocol fee in basis points (defaults to 0).
 pub fn get_fee_bps(e: &Env) -> u32 {
-    e.storage()
-        .persistent()
-        .get(&DataKey::ProtocolFeeBps)
-        .unwrap_or(0)
+    let key = DataKey::ProtocolFeeBps;
+    match e.storage().persistent().get(&key) {
+        Some(fee_bps) => {
+            bump_persistent(e, &key);
+            fee_bps
+        }
+        None => 0,
+    }
 }
 
 /// The configured treasury address receiving protocol fees.
 pub fn get_treasury(e: &Env) -> Option<Address> {
-    e.storage().persistent().get(&DataKey::ProtocolFeeTreasury)
+    let key = DataKey::ProtocolFeeTreasury;
+    let treasury = e.storage().persistent().get(&key);
+    if treasury.is_some() {
+        bump_persistent(e, &key);
+    }
+    treasury
 }
 
 /// Sets the protocol fee basis points and treasury address. Admin-only.
@@ -35,9 +44,11 @@ pub fn set_protocol_fee(e: &Env, admin: &Address, fee_bps: u32, treasury: &Addre
     e.storage()
         .persistent()
         .set(&DataKey::ProtocolFeeBps, &fee_bps);
+    bump_persistent(e, &DataKey::ProtocolFeeBps);
     e.storage()
         .persistent()
         .set(&DataKey::ProtocolFeeTreasury, treasury);
+    bump_persistent(e, &DataKey::ProtocolFeeTreasury);
 }
 
 /// Calculates the protocol fee for `amount` using the configured basis points.
