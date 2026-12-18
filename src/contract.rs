@@ -284,11 +284,9 @@ impl VeriTixPay {
     /// Authorizes `spender` to move up to `amount` of `from`'s tokens until
     /// `expiration_ledger`.
     ///
-    /// `from` authorizes the call: an approval is a delegation of the owner's
-    /// own authority, and a function that let anyone approve on someone else's
-    /// behalf would be a drain, not a delegation. The allowance module
-    /// overwrites rather than accumulates, rejects a non-zero amount with an
-    /// expiration already in the past, and treats a zero amount as a revoke.
+    /// `from` authorizes the call. The allowance module overwrites rather than
+    /// accumulates, rejects a non-zero amount with an expiration already in the
+    /// past, and treats a zero amount as a revoke.
     pub fn approve(e: Env, from: Address, spender: Address, amount: i128, expiration_ledger: u32) {
         bump_instance(&e);
         from.require_auth();

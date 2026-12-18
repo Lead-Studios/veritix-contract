@@ -4,6 +4,9 @@ use crate::storage_types::{bump_persistent, DataKey};
 use crate::validation::require_positive_amount;
 use soroban_sdk::{Address, Bytes, Env, Vec};
 
+/// The largest page returned by [`holders_page`].
+pub const MAX_HOLDER_PAGE: u32 = 50;
+
 /// Tokens in circulation. An absent key means the contract has minted nothing.
 ///
 /// The supply counters are contract-wide configuration, so they live in
@@ -20,28 +23,24 @@ pub fn max_supply(e: &Env) -> i128 {
     e.storage().instance().get(&DataKey::MaxSupply).unwrap_or(0)
 }
 
-/// Tokens held by `account`. An absent key means a zero balance.
-pub fn balance_of(e: &Env, account: &Address) -> i128 {
-    let key = DataKey::BalanceOf(account.clone());
-    match e.storage().persistent().get(&key) {
-        Some(balance) => {
-            bump_persistent(e, &key);
-            balance
+fn read_persistent_i128(e: &Env, key: &DataKey) -> i128 {
+    match e.storage().persistent().get(key) {
+        Some(value) => {
+            bump_persistent(e, key);
+            value
         }
         None => 0,
     }
 }
 
+/// Tokens held by `account`. An absent key means a zero balance.
+pub fn balance_of(e: &Env, account: &Address) -> i128 {
+    read_persistent_i128(e, &DataKey::BalanceOf(account.clone()))
+}
+
 /// The portion of `account`'s balance held by an active escrow.
 pub fn escrow_locked(e: &Env, account: &Address) -> i128 {
-    let key = DataKey::EscrowLocked(account.clone());
-    match e.storage().persistent().get(&key) {
-        Some(locked) => {
-            bump_persistent(e, &key);
-            locked
-        }
-        None => 0,
-    }
+    read_persistent_i128(e, &DataKey::EscrowLocked(account.clone()))
 }
 
 /// Tokens `account` may actually move: its balance less anything locked in an
@@ -75,6 +74,11 @@ pub(crate) fn holders(e: &Env) -> Vec<Address> {
     }
 }
 
+fn write_holders(e: &Env, index: &Vec<Address>) {
+    e.storage().persistent().set(&DataKey::Holders, index);
+    bump_persistent(e, &DataKey::Holders);
+}
+
 /// Records `account` as a holder unless it already is.
 ///
 /// A repeat credit must not append a second entry: the set is what
@@ -84,8 +88,7 @@ fn add_holder(e: &Env, account: &Address) {
     let mut index = holders(e);
     if !index.contains(account.clone()) {
         index.push_back(account.clone());
-        e.storage().persistent().set(&DataKey::Holders, &index);
-        bump_persistent(e, &DataKey::Holders);
+        write_holders(e, &index);
     }
 }
 
@@ -93,19 +96,14 @@ fn remove_holder(e: &Env, account: &Address) {
     let mut index = holders(e);
     if let Some(position) = index.first_index_of(account.clone()) {
         index.remove(position);
-        e.storage().persistent().set(&DataKey::Holders, &index);
-        bump_persistent(e, &DataKey::Holders);
+        write_holders(e, &index);
     }
 }
-
 
 /// Number of accounts currently holding a non-zero balance.
 pub fn total_holders(e: &Env) -> u32 {
     holders(e).len()
 }
-
-/// The largest page returned by [`holders_page`].
-pub const MAX_HOLDER_PAGE: u32 = 50;
 
 /// Every current holder, in first-credit order.
 ///
@@ -120,19 +118,13 @@ pub fn get_holders(e: &Env) -> Vec<Address> {
 /// (capped at [`MAX_HOLDER_PAGE`]) entries.
 pub fn holders_page(e: &Env, offset: u32, limit: u32) -> Vec<Address> {
     let all = holders(e);
-    let limit = if limit > MAX_HOLDER_PAGE {
-        MAX_HOLDER_PAGE
-    } else {
-        limit
-    };
-    let end = core::cmp::min(offset.saturating_add(limit), all.len());
+    let capped_limit = limit.min(MAX_HOLDER_PAGE);
+    let end = offset.saturating_add(capped_limit).min(all.len());
     let mut out = Vec::new(e);
-    let mut i = offset;
-    while i < end {
+    for i in offset..end {
         if let Some(holder) = all.get(i) {
             out.push_back(holder);
         }
-        i += 1;
     }
     out
 }
@@ -152,7 +144,7 @@ pub fn credit(e: &Env, account: &Address, amount: i128) {
     let key = DataKey::BalanceOf(account.clone());
     e.storage().persistent().set(&key, &new_balance);
     bump_persistent(e, &key);
-    if previous == 0 {
+    if previous == 0 && new_balance > 0 {
         add_holder(e, account);
     }
 }
@@ -175,13 +167,11 @@ pub fn debit(e: &Env, account: &Address, amount: i128) {
         );
     }
     let new_balance = balance - amount;
+    let key = DataKey::BalanceOf(account.clone());
     if new_balance == 0 {
-        e.storage()
-            .persistent()
-            .remove(&DataKey::BalanceOf(account.clone()));
+        e.storage().persistent().remove(&key);
         remove_holder(e, account);
     } else {
-        let key = DataKey::BalanceOf(account.clone());
         e.storage().persistent().set(&key, &new_balance);
         bump_persistent(e, &key);
     }
@@ -243,7 +233,18 @@ pub fn decrease_supply(e: &Env, amount: i128) {
 ///
 /// Panics through [`require_positive_amount`] on a non-positive `amount` and
 /// through [`increase_supply`] when the cap would be exceeded.
-
+pub fn mint(e: &Env, to: &Address, amount: i128) {
+    require_positive_amount(amount);
+    control::require_not_paused(e);
+    control::require_not_frozen(e, to);
+    increase_supply(e, amount);
+    credit(e, to, amount);
+    Mint {
+        to: to.clone(),
+        amount,
+    }
+    .publish(e);
+}
 
 /// Destroys `amount` of `from`'s tokens, taking them out of circulation.
 ///
@@ -260,6 +261,89 @@ pub fn burn(e: &Env, from: &Address, amount: i128) {
         amount,
     }
     .publish(e);
+}
+
+/// Recovers `amount` of `from`'s tokens for the admin, taking them out of
+/// circulation.
+///
+/// Clawback and burn are deliberately distinct operations wearing similar
+/// mechanics: an admin recovery and a holder's own burn both reduce supply,
+/// and an auditor reading the event log must be able to tell which happened.
+/// Authorization — including the co-signer, when one is set — is the caller's
+/// to enforce; this function moves tokens, it does not decide who may ask.
+///
+/// # Panics
+///
+/// Panics on a non-positive `amount`, when `from` holds less than `amount`,
+/// and through [`decrease_supply`] when the supply counter would go negative.
+pub fn clawback(e: &Env, admin: &Address, from: &Address, amount: i128) {
+    require_positive_amount(amount);
+    debit(e, from, amount);
+    decrease_supply(e, amount);
+    Clawback {
+        admin: admin.clone(),
+        from: from.clone(),
+        amount,
+    }
+    .publish(e);
+}
+
+fn require_transfer_preconditions(e: &Env, from: &Address, to: &Address, amount: i128) {
+    require_positive_amount(amount);
+    control::require_not_paused(e);
+    control::require_not_frozen(e, from);
+    control::require_not_frozen(e, to);
+    crate::authorization::require_authorized(e, from);
+    crate::authorization::require_authorized(e, to);
+    crate::whitelist::require_whitelisted(e, from);
+    crate::whitelist::require_whitelisted(e, to);
+}
+
+fn require_memo_within_limit(memo: &Bytes) {
+    if memo.len() > events::MAX_MEMO_BYTES {
+        panic!(
+            "MemoTooLarge: {} bytes, {} allowed",
+            memo.len(),
+            events::MAX_MEMO_BYTES
+        );
+    }
+}
+
+/// Moves `amount` of tokens from `from` to `to`, leaving total supply untouched.
+///
+/// The debit runs before the credit so an insufficient balance aborts before the
+/// recipient is paid, and the amount is validated before any balance is read.
+///
+/// # Panics
+///
+/// Panics on a non-positive `amount` or when `from` holds less than `amount`.
+pub fn transfer(e: &Env, from: &Address, to: &Address, amount: i128) {
+    require_transfer_preconditions(e, from, to, amount);
+    debit(e, from, amount);
+    credit(e, to, amount);
+    Transfer {
+        from: from.clone(),
+        to: to.clone(),
+        amount,
+    }
+    .publish(e);
+}
+
+/// Moves `amount` of tokens from `from` to `to`, carrying `memo`.
+///
+/// Enforces the same pause, freeze, authorization, whitelist, and balance
+/// invariants as [`transfer`], while capping `memo` to [`events::MAX_MEMO_BYTES`].
+///
+/// # Panics
+///
+/// Panics on a non-positive `amount`, on a memo over the limit, or when
+/// `from` holds less than `amount`.
+pub fn transfer_with_memo(e: &Env, from: &Address, to: &Address, amount: i128, memo: &Bytes) {
+    require_memo_within_limit(memo);
+    require_transfer_preconditions(e, from, to, amount);
+    debit(e, from, amount);
+    credit(e, to, amount);
+    events::publish_transfer_with_memo(e, from, to, amount, memo);
 }
 
 #[cfg(test)]
@@ -315,82 +399,21 @@ mod tests {
             assert_eq!(total_supply(&e), 100);
         });
     }
-}
 
-/// Recovers `amount` of `from`'s tokens for the admin, taking them out of
-/// circulation.
-///
-/// Clawback and burn are deliberately distinct operations wearing similar
-/// mechanics: an admin recovery and a holder's own burn both reduce supply,
-/// and an auditor reading the event log must be able to tell which happened.
-/// Authorization — including the co-signer, when one is set — is the caller's
-/// to enforce; this function moves tokens, it does not decide who may ask.
-///
-/// # Panics
-///
-/// Panics on a non-positive `amount`, when `from` holds less than `amount`,
-/// and through [`decrease_supply`] when the supply counter would go negative.
-pub fn clawback(e: &Env, admin: &Address, from: &Address, amount: i128) {
-    require_positive_amount(amount);
-    debit(e, from, amount);
-    decrease_supply(e, amount);
-    Clawback {
-        admin: admin.clone(),
-        from: from.clone(),
-        amount,
-    }
-    .publish(e);
-}
+    #[test]
+    fn holders_page_clamps_to_max_page_size() {
+        let e = Env::default();
+        let contract = e.register(BalanceHarness, ());
 
-/// Moves `amount` of tokens from `from` to `to`, leaving total supply untouched.
-///
-/// The debit runs before the credit so an insufficient balance aborts before the
-/// recipient is paid, and the amount is validated before any balance is read.
-///
-/// # Panics
-///
-/// Panics on a non-positive `amount` or when `from` holds less than `amount`.
-pub fn transfer(e: &Env, from: &Address, to: &Address, amount: i128) {
-    require_positive_amount(amount);
-    crate::control::require_not_paused(e);
-    crate::control::require_not_frozen(e, from);
-    crate::control::require_not_frozen(e, to);
-    crate::authorization::require_authorized(e, from);
-    crate::authorization::require_authorized(e, to);
-    crate::whitelist::require_whitelisted(e, from);
-    crate::whitelist::require_whitelisted(e, to);
-    debit(e, from, amount);
-    credit(e, to, amount);
-    Transfer {
-        from: from.clone(),
-        to: to.clone(),
-        amount,
-    }
-    .publish(e);
-}
+        e.as_contract(&contract, || {
+            for _ in 0..(MAX_HOLDER_PAGE + 10) {
+                let holder = Address::generate(&e);
+                credit(&e, &holder, 1);
+            }
 
-/// Moves `amount` of tokens from `from` to `to`, carrying `memo`.
-///
-/// Identical to [`transfer`] in every balance and validation rule; the only
-/// difference is the event, which reuses the standard `transfer` topics and
-/// appends the memo to the data. A memo over [`events::MAX_MEMO_BYTES`] is
-/// refused before anything moves: the memo is paid for by every reader of the
-/// ledger, so its size is capped rather than left to the caller.
-///
-/// # Panics
-///
-/// Panics on a non-positive `amount`, on a memo over the limit, and when
-/// `from` holds less than `amount`.
-pub fn transfer_with_memo(e: &Env, from: &Address, to: &Address, amount: i128, memo: &Bytes) {
-    require_positive_amount(amount);
-    if memo.len() > events::MAX_MEMO_BYTES {
-        panic!(
-            "MemoTooLarge: {} bytes, {} allowed",
-            memo.len(),
-            events::MAX_MEMO_BYTES
-        );
+            let page = holders_page(&e, 0, MAX_HOLDER_PAGE + 25);
+            assert_eq!(page.len(), MAX_HOLDER_PAGE);
+            assert_eq!(total_holders(&e), MAX_HOLDER_PAGE + 10);
+        });
     }
-    debit(e, from, amount);
-    credit(e, to, amount);
-    events::publish_transfer_with_memo(e, from, to, amount, memo);
 }
