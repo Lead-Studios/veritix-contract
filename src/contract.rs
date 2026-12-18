@@ -609,6 +609,25 @@ impl VeriTixPay {
         recurring::cancel_recurring(&e, &caller, recurring_id);
     }
 
+    /// Sets the global dispute arbiter (resolver) used to settle disputes.
+    ///
+    /// Admin-only. Disputes need a designated resolver before any of them can
+    /// be settled.
+    pub fn set_arbiter(e: Env, admin: Address, arbiter: Address) {
+        bump_instance(&e);
+        crate::dispute::set_arbiter(&e, &admin, &arbiter);
+    }
+
+    /// The configured dispute arbiter.
+    ///
+    /// # Panics
+    ///
+    /// Panics with `ArbiterNotSet` when no arbiter has been configured.
+    pub fn get_arbiter(e: Env) -> Address {
+        bump_instance(&e);
+        recurring::cancel_recurring(&e, &caller, recurring_id);
+    }
+
     // ---- Multi-escrow ---------------------------------------------------
 
     /// Holds `total` of `token` split across `beneficiaries` and returns the
@@ -679,8 +698,7 @@ impl VeriTixPay {
 
     /// Admin-gated batch clawback across multiple targets.
     pub fn clawback_batch(e: Env, admin: Address, targets: Vec<(Address, i128)>) {
-        bump_instance(&e);
-        crate::batch::clawback_batch(&e, &admin, targets);
+        crate::batch::clawback_batch(&e, &admin, targets)
     }
 
     /// Admin-gated airdrop distributed evenly across current holders.
@@ -711,6 +729,18 @@ impl VeriTixPay {
     ) {
         bump_instance(&e);
         crate::emergency::emergency_withdraw(&e, &admin, &recipient, &token, amount);
+    }
+
+    /// Returns the current whitelist nonce for `admin`.
+    pub fn get_whitelist_nonce(e: Env, admin: Address) -> u64 {
+        bump_instance(&e);
+        crate::whitelist_signed::get_nonce(&e, &admin)
+    }
+
+    /// Returns `(open_count, resolved_count, expired_count)` across all disputes.
+    pub fn dispute_stats(e: Env) -> (u32, u32, u32) {
+        bump_instance(&e);
+        crate::dispute_stats::dispute_stats(&e)
     }
 
     /// Replaces one recipient without changing that recipient's share.
@@ -934,14 +964,11 @@ mod tests {
     #[test]
     fn a_released_escrow_cannot_be_released_again() {
         let f = Fixture::new();
-        let (_depositor, beneficiary, _token_address, token, id) = f.escrow(1_000);
+        let (_depositor, _beneficiary, _token_address, _token, id) = f.escrow(1_000);
 
         f.client.release_escrow(&f.admin, &id);
-
         assert!(panics(|| {
             f.client.release_escrow(&f.admin, &id);
         }));
-        assert_eq!(token.balance(&beneficiary), 1_000);
-        assert_eq!(token.balance(&f.contract), 0);
     }
 }

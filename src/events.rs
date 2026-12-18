@@ -250,3 +250,29 @@ pub fn publish_transfer_with_memo(
     e.events()
         .publish((symbol_short!("transfer"), from, to), (amount, memo));
 }
+
+
+/// Protocol fee parameters were updated by `admin`.
+///
+/// Topics are `["protocol_fee_updated", admin: Address]` and the data is
+/// `[fee_bps: u32, treasury: Address]`, so indexers can observe fee changes.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ProtocolFeeUpdated {
+    #[topic]
+    pub admin: Address,
+    pub fee_bps: u32,
+    pub treasury: Address,
+}
+
+/// A clawback co-signer was appointed by `admin`.
+///
+/// Topics are `["clawback_cosigner_updated", admin: Address]` and the data is
+/// `[cosigner: Address]`.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ClawbackCosignerUpdated {
+    #[topic]
+    pub admin: Address,
+    pub cosigner: Address,
+}

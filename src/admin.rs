@@ -1,5 +1,35 @@
 use crate::storage_types::DataKey;
-use soroban_sdk::{Address, Env};
+use soroban_sdk::{contractevent, Address, Env};
+
+/// An admin rotation was proposed or accepted.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminRotated {
+    #[topic]
+    pub previous_admin: Address,
+    pub new_admin: Address,
+}
+
+/// Whitelist enforcement was toggled by `admin`.
+///
+/// Shared event shape for whitelist state changes; the publishing call itself
+/// still lives with `enable_whitelist` / `disable_whitelist`.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WhitelistToggled {
+    #[topic]
+    pub admin: Address,
+    pub enabled: bool,
+}
+
+/// Publishes a whitelist toggle using the shared event shape.
+pub fn publish_whitelist_toggled(e: &Env, admin: &Address, enabled: bool) {
+    WhitelistToggled {
+        admin: admin.clone(),
+        enabled,
+    }
+    .publish(e);
+}
 
 /// True once `initialize` has stored an admin address.
 ///
@@ -93,6 +123,11 @@ pub fn transfer_ownership(e: &Env, new_admin: &Address) {
     e.storage()
         .persistent()
         .set(&DataKey::AdminActiveAfterLedger, &e.ledger().sequence());
+    AdminRotated {
+        previous_admin: current.clone(),
+        new_admin: new_admin.clone(),
+    }
+    .publish(e);
 }
 
 /// Completes a pending rotation: the nominated address takes the admin role.
@@ -119,8 +154,14 @@ pub fn accept_admin(e: &Env, caller: &Address) {
         panic!("Unauthorized: caller is not the proposed admin");
     }
     caller.require_auth();
+    let previous_admin = admin(e);
     set_admin(e, caller);
     e.storage().persistent().remove(&DataKey::PendingAdmin);
+    AdminRotated {
+        previous_admin,
+        new_admin: caller.clone(),
+    }
+    .publish(e);
 }
 
 /// The nominated admin awaiting acceptance, if a rotation is in flight.
