@@ -1,108 +1,86 @@
 # Storage layout
 
-Every value the contract persists is reached through a single
-`DataKey` enum in `src/storage_types.rs`. There is exactly one such enum in the
-crate, by design: a previous implementation carried two side by side and they
-disagreed about where an account's balance lived.
+Every value the contract persists is reached through a single `DataKey` enum in `src/storage_types.rs`. Keep exactly one enum in the crate—do not declare a second key enum or hand-build storage keys from tuples or strings.
 
-If you need a new key, **extend `DataKey`**. Do not declare another enum, and
-do not hand-build a storage key from a tuple or a string.
+If you need a new key, extend `DataKey` and update this reference in the same change.
 
 ## Durability tiers
 
-| Tier           | Bounded by                                                                       | Holds                                                                                                 |
-| -------------- | -------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
-| **Instance**   | The contract's storage footprint, restored wholesale if the contract is archived | Fixed configuration: who the admin is, total supply, the supply cap                                   |
-| **Persistent** | Grows with usage; each entry archived independently once its TTL lapses          | Per-account and per-record data: balances, allowances, counters, escrows, splits, schedules, disputes |
+| Tier | Bounded by | Holds | TTL helper |
+| --- | --- | --- | --- |
+| **Instance** | Contract footprint (restored as a unit if archived) | Fixed configuration: admin, supply counters, feature flags | `bump_instance(e)` |
+| **Persistent** | Per-entry footprint (archived independently on expiry) | Per-account and per-record data: balances, allowances, holders, escrows, splits, schedules, disputes, snapshots | `bump_persistent(e, &key)` |
 
-Instance storage is cheap to read and is restored as a unit, so it is reserved
-for a small fixed set of configuration values. Anything whose count grows with
-the number of users belongs in persistent storage.
+Reserve **instance** storage for small, bounded configuration so contract-wide restoration stays cheap. Put anything that scales with users, escrows, or history in **persistent** storage.
 
 ## Key reference
 
-Every `DataKey` variant currently defined in `src/storage_types.rs`. The fixed
-configuration keys live in instance storage; everything that grows with usage is
-persistent.
+### Governance & access control
 
 | `DataKey` variant | Description | Durability |
 | --- | --- | --- |
 | `Admin` | Address holding admin authority. | Instance |
-| `PendingAdmin` | The administrator nominated by a two-step ownership transfer, if any. | Persistent |
-| `AdminActiveAfterLedger` | The ledger from which `PendingAdmin` becomes the active `Admin`. | Persistent |
-| `ClawbackCosigner` | The second signer required alongside the admin for a clawback. | Persistent |
-| `InitializedAtLedger` | The ledger at which the contract was initialized. | Instance |
-| `Balance(Address)` | Token balance of a single account. | Persistent |
-| `BalanceOf(Address)` | Token balance key used by the balance module. | Persistent |
+| `PendingAdmin` | Candidate address for a two-step ownership transfer, if any. | Persistent |
+| `AdminActiveAfterLedger` | Ledger number from which `PendingAdmin` becomes active. | Persistent |
+| `ClawbackCosigner` | Second signer required alongside the admin for clawbacks. | Persistent |
+| `InitializedAtLedger` | Ledger at which the contract was initialized. | Instance |
+| `Paused` | Contract-wide pause flag. | Instance |
+| `WhitelistEnabled` | Whether holder whitelist enforcement is enabled. | Instance |
+| `Frozen(Address)` | Whether an account is frozen and blocked from moving tokens. | Persistent |
+| `Authorized(Address)` | Authorization override for an account (absent means authorized). | Persistent |
+| `Arbiter` | Globally configured dispute resolver address. | Persistent |
+
+### Supply, balances & metadata
+
+| `DataKey` variant | Description | Durability |
+| --- | --- | --- |
+| `TotalSupply` | Total tokens currently in circulation. | Instance |
+| `MaxSupply` | Hard supply cap (`0` or unset means uncapped). | Instance |
+| `Name` | Token display name. | Persistent |
+| `Symbol` | Token ticker symbol. | Persistent |
+| `Decimals` | Token decimal precision. | Persistent |
+| `Balance(Address)` | Legacy/alternate balance key—verify against `BalanceOf` before adding reads. | Persistent |
+| `BalanceOf(Address)` | Primary token balance key used by the balance module. | Persistent |
+| `Holders` | Ordered list of accounts with non-zero balances (page via `MAX_HOLDER_PAGE`). | Persistent |
+| `EscrowLocked(Address)` | Portion of an account's balance locked in active escrows. | Persistent |
 | `Allowance(Address, Address)` | Spending allowance granted by `owner` to `spender`. | Persistent |
-| `AllowanceSpenders(Address)` | The spenders an owner currently has an allowance with, in grant order. | Persistent |
-| `EscrowLocked(Address)` | The portion of an account's balance held by an active escrow. | Persistent |
-| `Paused` | Whether the whole contract is paused. | Instance |
-| `WhitelistEnabled` | Whether token holders must be whitelisted. | Instance |
-| `Frozen(Address)` | Whether an account is frozen and cannot move tokens. | Persistent |
-| `Authorized(Address)` | Whether an account is authorized to move tokens. Absent means authorized. | Persistent |
-| `TotalSupply` | Total tokens in circulation. | Instance |
-| `MaxSupply` | Hard supply cap. Unset or 0 means supply is uncapped. | Instance |
-| `Name` | The token name. | Persistent |
-| `Symbol` | The token symbol. | Persistent |
-| `Decimals` | The number of decimals the token uses. | Persistent |
-| `Escrow(u64)` | An escrow held under its id, for lifecycle and settlement tracking. | Persistent |
-| `EscrowRecord(u32)` | An escrow record held under its id. | Persistent |
-| `EscrowCount` | Number of escrows created so far (also the next escrow id). | Persistent |
-| `EscrowValueLocked(Address)` | Total token amount still held across all active escrows for a given token. | Persistent |
-| `Split(u64)` | A payment split held under its id. | Persistent |
-| `RecurringHistory(u64)` | The retained execution history for a recurring schedule. | Persistent |
-| `PayerRecurrings(Address)` | Recurring schedule ids indexed by payer. | Persistent |
-| `PayeeRecurrings(Address)` | Recurring schedule ids indexed by payee. | Persistent |
-| `Dispute(u64)` | The dispute record open over an escrow, keyed by escrow id. | Persistent |
-| `Recurring(u64)` | An authorised recurring payment, keyed by recurring payment id. | Persistent |
-| `RecurringCount` | Number of recurring schedules created so far (also the next id). | Persistent |
-| `Arbiter` | The globally configured dispute arbiter (resolver). | Persistent |
-| `MultiEscrow(u64)` | A multi-beneficiary escrow held under its id. | Persistent |
-| `MultiEscrowCount` | Number of multi-escrows created so far (also the next id). | Persistent |
-| `Counter(Address)` | A monotonically increasing per-address counter. | Persistent |
-| `Snapshot(u64, Address)` | A holder's snapshot balance under a given snapshot id. | Persistent |
+| `AllowanceSpenders(Address)` | Spenders with active allowances for `owner`, in grant order. | Persistent |
+| `Counter(Address)` | Monotonically increasing per-address counter. | Persistent |
+| `Snapshot(u64, Address)` | Holder balance snapshot keyed by `(snapshot_id, address)`. | Persistent |
+
+### Escrows, splits & recurring schedules
+
+| `DataKey` variant | Description | Durability |
+| --- | --- | --- |
+| `Escrow(u64)` | Escrow record keyed by id for lifecycle and settlement tracking. | Persistent |
+| `EscrowRecord(u32)` | Alternate/compact escrow record keyed by `u32` id. | Persistent |
+| `EscrowCount` | Escrows created so far (also the next escrow id). | Persistent |
+| `EscrowValueLocked(Address)` | Total token amount locked across active escrows for a token. | Persistent |
+| `MultiEscrow(u64)` | Multi-beneficiary escrow keyed by id. | Persistent |
+| `MultiEscrowCount` | Multi-escrows created so far (also the next id). | Persistent |
+| `Dispute(u64)` | Dispute record tied to an escrow id. | Persistent |
+| `Split(u64)` | Payment split configuration keyed by id. | Persistent |
+| `Recurring(u64)` | Authorized recurring payment schedule keyed by id. | Persistent |
+| `RecurringCount` | Recurring schedules created so far (also the next id). | Persistent |
+| `RecurringHistory(u64)` | Retained execution history for a recurring schedule. | Persistent |
 
 ## TTL policy
 
-Soroban entries expire. An entry that is never touched eventually falls below
-the network's minimum TTL and is archived, after which reading it returns
-nothing — the contract cannot tell "never existed" from "expired", and a
-balance that reads as zero is indistinguishable from a drained account.
+Archived Soroban entries cannot be distinguished from never-written keys on read, so TTL bumps must cover both reads and writes.
 
-Two helpers in `src/storage_types.rs` implement the policy. Both are the only
-supported way to extend an entry's life.
+| Helper | Applies to | Threshold | Extends by | Approx. duration (5s ledger) |
+| --- | --- | --- | --- | --- |
+| `bump_instance(e)` | Instance storage | `518,400` ledgers | `2,592,000` ledgers | ~30d threshold / ~150d bump |
+| `bump_persistent(e, &key)` | Single persistent entry | `2,073,600` ledgers | `4,752,000` ledgers | ~120d threshold / ~275d bump |
 
-| Helper                     | Applies to           | Threshold                                                      | Extends by                                              |
-| -------------------------- | -------------------- | -------------------------------------------------------------- | ------------------------------------------------------- |
-| `bump_instance(e)`         | Instance storage     | `INSTANCE_LIFETIME_THRESHOLD` (518,400 ledgers, ~30 days)      | `INSTANCE_BUMP_AMOUNT` (2,592,000 ledgers, ~15 days)    |
-| `bump_persistent(e, &key)` | One persistent entry | `PERSISTENT_LIFETIME_THRESHOLD` (2,073,600 ledgers, ~120 days) | `PERSISTENT_BUMP_AMOUNT` (4,752,000 ledgers, ~180 days) |
+### Operational rules
 
-Ledger figures assume Stellar's 5-second ledger close.
-
-### When to call them
-
-- **`bump_instance`** at the top of any entry point that reads or writes
-  instance storage — in practice every administrative function, since the
-  admin key and the supply counters live there. An archived instance is more
-  serious than an archived balance: the contract does not exist at all until
-  it is restored.
-- **`bump_persistent`** on **every read and every write** of a persistent key,
-  not only on writes.
-
-That second point is the one most easily got wrong. Bumping only on writes
-looks sufficient until you consider a long-dormant escrow: nothing writes to it
-between creation and release, so at release time the entry is already archived
-and the contract reads a missing record. A read that returns a live value is
-exactly the case where the owner still cares, which is why reads bump too.
+* Call `bump_instance(e)` at entry points touching instance config or supply counters so the contract itself is not archived.
+* Call `bump_persistent(e, &key)` on **every read and write** of persistent entries—dormant escrows or long-lived allowances will expire if reads only bump on mutations.
 
 ## Adding a key
 
-1. Add the variant to `DataKey` in `src/storage_types.rs`, grouped by concern.
-2. Decide instance or persistent. If the number of entries grows with usage,
-   it is persistent.
-3. Update the key reference table above.
-4. Use `bump_persistent` on every read and write of the new key, or
-   `bump_instance` if it is instance storage.
-5. If the key moves or renames an existing value, that is an upgrade-guide
-   concern, not a feature — see `docs/upgrade-guide.md`
+1. Add the variant to `DataKey` in `src/storage_types.rs` under the appropriate domain section.
+2. Choose `Instance` only for bounded contract-wide settings; use `Persistent` for everything else.
+3. Update the matching table in this document and add `bump_persistent` / `bump_instance` coverage at every call site.
+4. If migrating or retiring an existing key (such as reconciling `Balance` vs. `BalanceOf`), document the migration path in `docs/upgrade-guide.md`.
