@@ -555,6 +555,7 @@ impl VeriTixPay {
 
     /// Cancels a recurring payment schedule.
     pub fn cancel_recurring(e: Env, caller: Address, recurring_id: u64) {
+        bump_instance(&e);
         recurring::cancel_recurring(&e, &caller, recurring_id);
     }
 
@@ -642,6 +643,7 @@ impl VeriTixPay {
 
     /// Admin-gated batch minting that returns the total minted.
     pub fn mint_batch(e: Env, admin: Address, mints: Vec<(Address, i128)>) -> i128 {
+        bump_instance(&e);
         crate::batch::mint_batch(&e, &admin, mints)
     }
 
