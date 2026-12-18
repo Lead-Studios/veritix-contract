@@ -1,5 +1,5 @@
 use crate::storage_types::{bump_persistent, DataKey};
-use soroban_sdk::{Address, Env};
+use soroban_sdk::{contractevent, Address, Env};
 
 /// Whether the whole contract is currently paused.
 ///
@@ -61,4 +61,39 @@ pub fn set_frozen(e: &Env, account: &Address, frozen: bool) {
     } else {
         e.storage().persistent().remove(&key);
     }
+    FrozenUpdated {
+        account: account.clone(),
+        frozen,
+    }
+    .publish(e);
+}
+
+/// `account`'s frozen state changed.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct FrozenUpdated {
+    #[topic]
+    pub account: Address,
+    pub frozen: bool,
+}
+
+/// `account`'s authorization flag changed.
+///
+/// Shared event shape for authorization changes; the publishing call itself
+/// still lives with `set_authorized`.
+#[contractevent(data_format = "vec")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AuthorizationUpdated {
+    #[topic]
+    pub account: Address,
+    pub authorized: bool,
+}
+
+/// Publishes an authorization change using the shared event shape.
+pub fn publish_authorization_updated(e: &Env, account: &Address, authorized: bool) {
+    AuthorizationUpdated {
+        account: account.clone(),
+        authorized,
+    }
+    .publish(e);
 }
