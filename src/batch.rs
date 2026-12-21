@@ -36,6 +36,6 @@ pub fn clawback_batch(e: &Env, admin: &Address, targets: Vec<(Address, i128)>) {
 
     for (from, amount) in targets.iter() {
         require_positive_amount(amount);
-        balance::clawback(e, &from, amount);
+        balance::clawback(e, admin, &from, amount);
     }
 }

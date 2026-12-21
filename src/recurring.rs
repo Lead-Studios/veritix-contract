@@ -357,6 +357,12 @@ mod tests {
     use soroban_sdk::token::StellarAssetClient;
     use soroban_sdk::{contract, contractimpl, Address, Env};
 
+    #[contract]
+    pub struct RecurringHarness;
+
+    #[contractimpl]
+    impl RecurringHarness {}
+
     fn setup(
         next_execution: u32,
         active: bool,
@@ -365,7 +371,7 @@ mod tests {
     ) -> (Env, Address, Address, Address) {
         let e = Env::default();
         e.mock_all_auths();
-        let contract_id = Address::generate(&e);
+        let contract_id = e.register(RecurringHarness, ());
         let payer = Address::generate(&e);
         let payee = Address::generate(&e);
         let token_address = e
@@ -375,10 +381,11 @@ mod tests {
         e.ledger().set(LedgerInfo {
             protocol_version: 28,
             sequence_number: 100,
+            max_entry_ttl: 6_312_000,
             ..Default::default()
         });
         token.mint(&payer, &payer_balance);
-        token.approve(&payer, &contract_id, &i128::MAX, &u32::MAX);
+        token.approve(&payer, &contract_id, &i128::MAX, &1_000_000);
         e.as_contract(&contract_id, || {
             e.storage().persistent().set(
                 &DataKey::Recurring(1),

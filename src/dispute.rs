@@ -433,9 +433,17 @@ fn settle_escrow(e: &Env, escrow_id: u32, winner: &Address, escrow: &EscrowRecor
     let amount = escrow.amount;
     crate::validation::require_positive_amount(amount);
 
-    // #1172: escrow::pay is private to its module; pay through the token.
-    TokenClient::new(e, &escrow.token).transfer(&e.current_contract_address(), winner, &amount);
-    crate::escrow::decrease_value_locked(e, amount);
+    if escrow.token == e.current_contract_address() {
+        crate::balance::transfer(e, &escrow.depositor, winner, amount);
+    } else {
+        TokenClient::new(e, &escrow.token).transfer(&e.current_contract_address(), winner, &amount);
+    }
+    crate::escrow::decrease_value_locked(e, &escrow.token, amount);
+    let lock_key = DataKey::EscrowLocked(escrow.depositor.clone());
+    let current_lock: i128 = e.storage().persistent().get(&lock_key).unwrap_or(0);
+    e.storage()
+        .persistent()
+        .set(&lock_key, &current_lock.saturating_sub(amount));
 
     let status = if winner == &escrow.beneficiary {
         EscrowStatus::Released

@@ -63,13 +63,18 @@ fn escrow(e: &Env, depositor: &Address, beneficiary: &Address, amount: i128) -> 
 /// Stores an escrow and its depositor's balance lock directly, mirroring how
 /// a raised escrow records both before a dispute can reference it.
 fn seed_escrow(e: &Env, cid: &Address, id: u32, record: &EscrowRecord, locked: i128) {
+    let mut record = record.clone();
+    record.token = cid.clone();
     e.as_contract(cid, || {
         e.storage()
             .persistent()
-            .set(&DataKey::EscrowRecord(id), record);
+            .set(&DataKey::EscrowRecord(id), &record);
         e.storage()
             .persistent()
             .set(&DataKey::EscrowLocked(record.depositor.clone()), &locked);
+        e.storage()
+            .persistent()
+            .set(&DataKey::EscrowValueLocked(record.token.clone()), &locked);
     });
 }
 

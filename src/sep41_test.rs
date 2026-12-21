@@ -16,9 +16,7 @@ use soroban_sdk::{symbol_short, vec, xdr, Address, FromVal, String};
 fn last_topics(e: &soroban_sdk::Env) -> std::vec::Vec<xdr::ScVal> {
     let events = e.events().all();
     let last = events.events().last().expect("no event was emitted");
-    let xdr::ContractEventBody::V0(body) = &last.body else {
-        panic!("expected a v0 contract event");
-    };
+    let xdr::ContractEventBody::V0(body) = &last.body;
     body.topics.to_vec()
 }
 
@@ -544,14 +542,13 @@ fn a_frozen_account_cannot_move_tokens_in_either_direction() {
     }));
     assert!(outbound.is_err());
 
-    f.client.transfer(&alice, &bob, &1);
     let inbound = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         f.client.transfer(&alice, &bob, &1);
     }));
     assert!(inbound.is_err());
 
     assert_eq!(f.client.balance(&alice), 1_000);
-    assert_eq!(f.client.balance(&bob), 1);
+    assert_eq!(f.client.balance(&bob), 0);
 }
 
 #[test]
