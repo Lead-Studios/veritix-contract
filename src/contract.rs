@@ -4,7 +4,7 @@ use crate::storage_types::{
     RecurringPayment,
 };
 use crate::{admin, allowance, balance, escrow, fee, recurring, whitelist};
-use soroban_sdk::{contract, contractimpl, Address, Env, String, Vec};
+use soroban_sdk::{contract, contractimpl, Address, Bytes, Env, String, Vec};
 
 #[contract]
 pub struct VeriTixPay;
@@ -302,6 +302,35 @@ impl VeriTixPay {
         allowance::allowance(&e, &from, &spender)
     }
 
+    /// The ledger at which `spender`'s allowance from `from` expires, or 0
+    /// when the grant has already expired or does not exist.
+    pub fn allowance_expiration(e: Env, from: Address, spender: Address) -> u32 {
+        bump_instance(&e);
+        allowance::allowance_expiration(&e, &from, &spender)
+    }
+
+    /// Raises the allowance from `from` to `spender` by `amount`, keeping a
+    /// live grant's existing expiry. `from` authorizes the call.
+    pub fn increase_allowance(
+        e: Env,
+        from: Address,
+        spender: Address,
+        amount: i128,
+        expiration_ledger: u32,
+    ) {
+        bump_instance(&e);
+        from.require_auth();
+        allowance::increase_allowance(&e, &from, &spender, amount, expiration_ledger);
+    }
+
+    /// Moves `amount` of `from`'s tokens to `to` under `spender`'s allowance.
+    ///
+    /// The spender authorizes the call and the allowance is consumed first.
+    pub fn transfer_from(e: Env, spender: Address, from: Address, to: Address, amount: i128) {
+        bump_instance(&e);
+        allowance::transfer_from(&e, &from, &to, &spender, amount);
+    }
+
     /// Lowers an allowance by `amount`, saturating at zero.
     ///
     /// The owner authorizes the call. The grant's expiry is left unchanged, so
@@ -322,6 +351,33 @@ impl VeriTixPay {
         spender.require_auth();
         allowance::consume_allowance(&e, &from, &spender, amount);
         balance::burn(&e, &from, amount);
+    }
+
+    /// Destroys `amount` of `from`'s own tokens.
+    pub fn burn(e: Env, from: Address, amount: i128) {
+        bump_instance(&e);
+        from.require_auth();
+        balance::burn(&e, &from, amount);
+    }
+
+    /// Moves `amount` of tokens from `from` to `to`, carrying `memo`.
+    pub fn transfer_with_memo(e: Env, from: Address, to: Address, amount: i128, memo: Bytes) {
+        bump_instance(&e);
+        from.require_auth();
+        balance::transfer_with_memo(&e, &from, &to, amount, &memo);
+    }
+
+    /// The portion of `account`'s balance held by active escrows.
+    pub fn escrow_locked(e: Env, account: Address) -> i128 {
+        bump_instance(&e);
+        balance::escrow_locked(&e, &account)
+    }
+
+    /// Tokens `account` may currently move: its balance less escrow locks, and
+    /// zero when the account is frozen.
+    pub fn spendable_balance(e: Env, account: Address) -> i128 {
+        bump_instance(&e);
+        balance::spendable_balance(&e, &account)
     }
 
     // ---- Escrow ---------------------------------------------------------
@@ -397,16 +453,16 @@ impl VeriTixPay {
         escrow::ids_page(&e, &DataKey::BeneficiaryEscrows(beneficiary), start, limit)
     }
 
-    /// Total token amount still held across all active escrows.
-    pub fn escrowed_total(e: Env) -> i128 {
+    /// Total token amount still held across all active escrows for `token`.
+    pub fn escrowed_total(e: Env, token: Address) -> i128 {
         bump_instance(&e);
-        escrow::escrowed_total(&e)
+        escrow::escrowed_total(&e, &token)
     }
 
-    /// `(total locked, active count, settled count)` across all escrows.
-    pub fn escrow_stats(e: Env) -> (i128, u32, u32) {
+    /// `(total locked, active count, settled count)` across all escrows for `token`.
+    pub fn escrow_stats(e: Env, token: Address) -> (i128, u32, u32) {
         bump_instance(&e);
-        escrow::stats(&e)
+        escrow::stats(&e, &token)
     }
 
     /// Reassigns an unsettled escrow to a new beneficiary. Depositor only.
@@ -607,25 +663,6 @@ impl VeriTixPay {
         recurring::cancel_recurring(&e, &caller, recurring_id);
     }
 
-    /// Sets the global dispute arbiter (resolver) used to settle disputes.
-    ///
-    /// Admin-only. Disputes need a designated resolver before any of them can
-    /// be settled.
-    pub fn set_arbiter(e: Env, admin: Address, arbiter: Address) {
-        bump_instance(&e);
-        crate::dispute::set_arbiter(&e, &admin, &arbiter);
-    }
-
-    /// The configured dispute arbiter.
-    ///
-    /// # Panics
-    ///
-    /// Panics with `ArbiterNotSet` when no arbiter has been configured.
-    pub fn get_arbiter(e: Env) -> Address {
-        bump_instance(&e);
-        recurring::cancel_recurring(&e, &caller, recurring_id);
-    }
-
     // ---- Multi-escrow ---------------------------------------------------
 
     /// Holds `total` of `token` split across `beneficiaries` and returns the
@@ -694,8 +731,18 @@ impl VeriTixPay {
         crate::batch::mint_batch(&e, &admin, mints)
     }
 
+    /// Recovers `amount` of `from`'s tokens for the admin.
+    ///
+    /// Admin-only, with the configured clawback co-signer required when set.
+    pub fn clawback(e: Env, admin: Address, from: Address, amount: i128) {
+        bump_instance(&e);
+        admin::require_clawback_auth(&e, &admin);
+        balance::clawback(&e, &admin, &from, amount);
+    }
+
     /// Admin-gated batch clawback across multiple targets.
     pub fn clawback_batch(e: Env, admin: Address, targets: Vec<(Address, i128)>) {
+        bump_instance(&e);
         crate::batch::clawback_batch(&e, &admin, targets)
     }
 
@@ -729,21 +776,25 @@ impl VeriTixPay {
         crate::emergency::emergency_withdraw(&e, &admin, &recipient, &token, amount);
     }
 
-    /// Returns the current whitelist nonce for `admin`.
-    pub fn get_whitelist_nonce(e: Env, admin: Address) -> u64 {
+    /// Creates a payment split and returns its new `split_id`.
+    ///
+    /// `sender` authorizes the call; the shares must total 10_000 bps.
+    pub fn create_split(
+        e: Env,
+        sender: Address,
+        token: Address,
+        total_amount: i128,
+        recipients: Vec<Address>,
+        shares_bps: Vec<u32>,
+    ) -> Result<u64, crate::splitter::SplitterError> {
         bump_instance(&e);
-        crate::whitelist_signed::get_nonce(&e, &admin)
-    }
-
-    /// Returns `(open_count, resolved_count, expired_count)` across all disputes.
-    pub fn dispute_stats(e: Env) -> (u32, u32, u32) {
-        bump_instance(&e);
-        crate::dispute_stats::dispute_stats(&e)
+        crate::splitter::create_split(&e, sender, token, total_amount, recipients, shares_bps)
     }
 
     /// Replaces one recipient without changing that recipient's share.
     ///
-    /// Authorization is enforced inside `splitter::replace_split_recipient`.
+    /// Authorization is enforced inside `splitter::replace_split_recipient`
+    /// against the split's sender.
     pub fn replace_split_recipient(
         e: Env,
         split_id: u64,
@@ -751,7 +802,22 @@ impl VeriTixPay {
         new_recipient: Address,
     ) -> Result<(), crate::splitter::SplitterError> {
         bump_instance(&e);
-        crate::splitter::replace_split_recipient(&e, split_id, old_recipient, new_recipient)
+        let split = crate::splitter::record(&e, split_id)?;
+        crate::splitter::replace_split_recipient(
+            &e,
+            &split.sender,
+            split_id,
+            &old_recipient,
+            &new_recipient,
+        )
+    }
+
+    /// Revokes all active allowances granted by `from` and returns how many
+    /// were revoked. `from` authorizes the call.
+    pub fn revoke_all_allowances(e: Env, from: Address) -> u32 {
+        bump_instance(&e);
+        from.require_auth();
+        allowance::revoke_all_allowances(&e, &from)
     }
 }
 
@@ -759,9 +825,9 @@ impl VeriTixPay {
 mod tests {
     use super::*;
     use crate::storage_types::EscrowStatus;
-    use soroban_sdk::testutils::{Address as _, Events as _, Ledger as _};
+    use soroban_sdk::testutils::{Address as _, Events as _};
     use soroban_sdk::token::StellarAssetClient;
-    use soroban_sdk::{vec, xdr, FromVal, IntoVal};
+    use soroban_sdk::{vec, xdr, IntoVal};
 
     fn v<T: IntoVal<Env, soroban_sdk::Val>>(e: &Env, x: T) -> soroban_sdk::Val {
         x.into_val(e)
@@ -908,7 +974,7 @@ mod tests {
     #[test]
     fn release_marks_the_escrow_released_and_settled() {
         let f = Fixture::new();
-        let (_depositor, beneficiary, _token_address, token, id) = f.escrow(1_000);
+        let (_depositor, _beneficiary, _token_address, _token, id) = f.escrow(1_000);
 
         f.client.release_escrow(&f.admin, &id);
 
@@ -919,7 +985,7 @@ mod tests {
     #[test]
     fn release_decrements_the_locked_value() {
         let f = Fixture::new();
-        let (_depositor, beneficiary, token_address, _token, id) = f.escrow(1_000);
+        let (_depositor, _beneficiary, token_address, _token, id) = f.escrow(1_000);
 
         f.client.release_escrow(&f.admin, &id);
 
@@ -968,5 +1034,131 @@ mod tests {
         assert!(panics(|| {
             f.client.release_escrow(&f.admin, &id);
         }));
+    }
+
+    // ---- #1315: split and allowance entry points ------------------------
+
+    #[test]
+    fn create_split_and_replace_recipient_are_contract_entry_points() {
+        let f = Fixture::new();
+        let sender = Address::generate(&f.e);
+        let token = Address::generate(&f.e);
+        let first = Address::generate(&f.e);
+        let second = Address::generate(&f.e);
+        let replacement = Address::generate(&f.e);
+
+        let split_id = f.client.create_split(
+            &sender,
+            &token,
+            &1_000,
+            &vec![&f.e, first.clone(), second.clone()],
+            &vec![&f.e, 6_000u32, 4_000u32],
+        );
+        assert_eq!(split_id, 1);
+
+        f.client
+            .replace_split_recipient(&split_id, &first, &replacement);
+
+        let stored = f.e.as_contract(&f.contract_id, || {
+            crate::splitter::record(&f.e, split_id).unwrap()
+        });
+        assert_eq!(stored.shares.get(0).unwrap().recipient, replacement);
+        assert_eq!(stored.shares.get(0).unwrap().bps, 6_000);
+        assert_eq!(stored.shares.get(1).unwrap().recipient, second);
+    }
+
+    #[test]
+    fn revoke_all_allowances_is_a_contract_entry_point() {
+        let f = Fixture::new();
+        let holder = Address::generate(&f.e);
+        f.client.mint(&f.admin, &holder, &1_000);
+        let spender = Address::generate(&f.e);
+        let expiry = f.e.ledger().sequence() + 100;
+        f.client.approve(&holder, &spender, &500, &expiry);
+
+        let revoked = f.client.revoke_all_allowances(&holder);
+
+        assert_eq!(revoked, 1);
+        assert_eq!(f.client.allowance(&holder, &spender), 0);
+        assert_eq!(f.client.allowance_expiration(&holder, &spender), 0);
+    }
+}
+
+#[cfg(test)]
+pub mod testing {
+    use super::*;
+    use soroban_sdk::testutils::Address as _;
+    use soroban_sdk::Bytes;
+
+    /// A registered, initialized contract with a known admin.
+    pub struct Fixture {
+        pub e: Env,
+        pub client: VeriTixPayClient<'static>,
+        pub contract_id: Address,
+        pub admin: Address,
+    }
+
+    impl Fixture {
+        pub fn new() -> Self {
+            let e = Env::default();
+            e.mock_all_auths();
+            let contract_id = e.register(VeriTixPay, ());
+            let client = VeriTixPayClient::new(&e, &contract_id);
+            let admin = Address::generate(&e);
+            client.initialize(&admin);
+            Fixture {
+                e,
+                client,
+                contract_id,
+                admin,
+            }
+        }
+
+        /// A new account holding `amount` tokens.
+        pub fn fund(&self, amount: i128) -> Address {
+            let holder = Address::generate(&self.e);
+            self.client.mint(&self.admin, &holder, &amount);
+            holder
+        }
+
+        /// Locks `amount` of `account`'s balance in an escrow, without going
+        /// through `create_escrow` — the lock is the bookkeeping entry
+        /// `spendable_balance` reads, and a test can set it directly.
+        pub fn set_escrow_lock(&self, account: &Address, amount: i128) {
+            self.e.as_contract(&self.contract_id, || {
+                self.e
+                    .storage()
+                    .persistent()
+                    .set(&DataKey::EscrowLocked(account.clone()), &amount);
+            });
+        }
+
+        /// Sets the supply cap directly, bypassing whatever entry point would
+        /// normally configure it.
+        pub fn set_max_supply(&self, amount: i128) {
+            self.e.as_contract(&self.contract_id, || {
+                self.e
+                    .storage()
+                    .instance()
+                    .set(&DataKey::MaxSupply, &amount);
+            });
+        }
+    }
+
+    impl Default for Fixture {
+        fn default() -> Self {
+            Self::new()
+        }
+    }
+
+    /// The empty holder set, for asserting against `get_holders` before
+    /// anything has been minted.
+    pub fn no_holders(e: &Env) -> Vec<Address> {
+        Vec::new(e)
+    }
+
+    /// `len` bytes, all set to `fill`.
+    pub fn bytes_of_len(e: &Env, len: u32, fill: u8) -> Bytes {
+        Bytes::from_slice(e, &std::vec![fill; len as usize])
     }
 }

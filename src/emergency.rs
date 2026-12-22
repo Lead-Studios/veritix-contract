@@ -36,7 +36,7 @@ pub fn emergency_withdraw(
     let client = token::TokenClient::new(e, token);
     let contract_address = e.current_contract_address();
     let contract_balance = client.balance(&contract_address);
-    let locked = escrow::value_locked(e);
+    let locked = escrow::value_locked(e, token);
 
     let available = contract_balance.saturating_sub(locked);
     if amount > available {

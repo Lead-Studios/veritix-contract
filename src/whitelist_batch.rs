@@ -27,7 +27,6 @@ pub fn add_to_whitelist_batch(e: &Env, admin: &Address, accounts: Vec<Address>) 
     }
 }
 
-
 /// Bumps a metadata persistent key (`Name`, `Symbol`, or `Decimals`).
 ///
 /// Kept here as a shared helper so metadata reads/writes can extend TTL without

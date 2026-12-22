@@ -5,6 +5,7 @@
 //! fresh host invocation with its own authorization frame.
 
 use soroban_sdk::testutils::Address as _;
+use soroban_sdk::token::StellarAssetClient;
 use soroban_sdk::{contract, contractimpl, vec, Address, Env, Vec};
 
 use crate::multi_escrow;
@@ -61,6 +62,15 @@ fn panics<R>(f: impl FnOnce() -> R) -> bool {
     std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).is_err()
 }
 
+/// A SEP-41 asset with `holder` funded well above the amounts used in tests.
+fn test_token(e: &Env, holder: &Address) -> Address {
+    let address = e
+        .register_stellar_asset_contract_v2(Address::generate(e))
+        .address();
+    StellarAssetClient::new(e, &address).mint(holder, &10_000);
+    address
+}
+
 #[test]
 fn create_stores_the_record_and_returns_id_zero() {
     let (e, depositor, _first, beneficiaries, amounts) = setup();
@@ -69,7 +79,7 @@ fn create_stores_the_record_and_returns_id_zero() {
 
     let id = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -94,7 +104,7 @@ fn amounts_not_summing_to_the_deposit_panic() {
 
     let _ = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &bad_amounts,
         &1_000,
@@ -112,7 +122,7 @@ fn amounts_summing_above_the_deposit_panic() {
 
     let _ = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -129,7 +139,7 @@ fn mismatched_vector_lengths_panic() {
 
     let _ = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &400,
@@ -137,14 +147,14 @@ fn mismatched_vector_lengths_panic() {
 }
 
 #[test]
-fn a_valid_release_drains_the_record_to_zero() {
+fn a_valid_release_marks_the_record_released_and_keeps_amounts() {
     let (e, depositor, _first, beneficiaries, amounts) = setup();
     let cid = e.register(MultiEscrowHarness, ());
     let client = MultiEscrowHarnessClient::new(&e, &cid);
 
     let id = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -155,8 +165,8 @@ fn a_valid_release_drains_the_record_to_zero() {
     let record = client.get(&id);
     assert_eq!(record.status, MultiEscrowStatus::Released);
     assert!(client.is_settled(&id));
-    // The record is drained to zero: every leg was paid, nothing is owed.
-    assert_eq!(record.amounts.len(), 0);
+    // Every leg was paid; the retained amounts record what each leg received.
+    assert_eq!(record.amounts.len(), 2);
     assert_eq!(record.total, 1_000);
 }
 
@@ -169,7 +179,7 @@ fn a_settled_record_cannot_be_released() {
 
     let id = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -187,7 +197,7 @@ fn a_released_record_cannot_be_refunded() {
 
     let id = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -205,7 +215,7 @@ fn a_stranger_cannot_release() {
 
     let id = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &amounts,
         &1_000,
@@ -247,7 +257,7 @@ fn negative_amount_panics() {
 
     let _ = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &bad_amounts,
         &1_000,
@@ -264,7 +274,7 @@ fn zero_total_panics() {
 
     let _ = client.create(
         &depositor,
-        &Address::generate(&e),
+        &test_token(&e, &depositor),
         &beneficiaries,
         &zero_amounts,
         &0,

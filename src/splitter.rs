@@ -75,6 +75,22 @@ fn validate_shares(
     Ok(shares)
 }
 
+/// Reads the split record stored at `split_id`.
+pub fn record(env: &Env, split_id: u64) -> Result<SplitRecord, SplitterError> {
+    env.storage()
+        .persistent()
+        .get(&SplitterDataKey::Split(split_id))
+        .ok_or(SplitterError::SplitNotFound)
+}
+
+/// Stores an updated split record and extends its TTL.
+fn save_split(env: &Env, split_id: u64, record: &SplitRecord) {
+    env.storage()
+        .persistent()
+        .set(&SplitterDataKey::Split(split_id), record);
+    bump_persistent(env, &DataKey::Split(split_id));
+}
+
 /// Creates a payment split record and returns its new `split_id`.
 pub fn create_split(
     env: &Env,
@@ -172,11 +188,7 @@ pub fn replace_split_recipient(
 
 /// Distributes a split's funds across recipients using
 /// `total_amount * share_bps / TOTAL_BPS`.
-pub fn distribute_split(
-    env: &Env,
-    caller: Address,
-    split_id: u64,
-) -> Result<i128, SplitterError> {
+pub fn distribute_split(env: &Env, caller: Address, split_id: u64) -> Result<i128, SplitterError> {
     caller.require_auth();
 
     let key = SplitterDataKey::Split(split_id);
@@ -186,7 +198,7 @@ pub fn distribute_split(
         .get(&key)
         .ok_or(SplitterError::SplitNotFound)?;
 
-    if &record.sender != &caller {
+    if record.sender != caller {
         return Err(SplitterError::NotAuthorized);
     }
     if record.distributed {
@@ -213,12 +225,7 @@ pub fn distribute_split(
 
 /// Creates one escrow per recipient for its share of the split and returns the
 /// new escrow ids. The last recipient receives any rounding remainder.
-pub fn split_to_escrow(
-    e: &Env,
-    sender: &Address,
-    split_id: u64,
-    deadline_ledger: u32,
-) -> Vec<u32> {
+pub fn split_to_escrow(e: &Env, sender: &Address, split_id: u64, deadline_ledger: u32) -> Vec<u32> {
     sender.require_auth();
 
     let key = SplitterDataKey::Split(split_id);
@@ -276,6 +283,14 @@ mod tests {
     use soroban_sdk::testutils::Address as _;
     use soroban_sdk::vec;
 
+    use soroban_sdk::{contract, contractimpl};
+
+    #[contract]
+    pub struct SplitterHarness;
+
+    #[contractimpl]
+    impl SplitterHarness {}
+
     #[test]
     fn replaces_recipient_without_changing_share() {
         let e = Env::default();
@@ -304,17 +319,16 @@ mod tests {
             ],
             distributed: false,
         };
-        e.storage()
-            .persistent()
-            .set(&SplitterDataKey::Split(7), &split);
-
-        replace_split_recipient(&e, &sender, 7, &old, &new).unwrap();
-
-        let updated: SplitRecord = e
-            .storage()
-            .persistent()
-            .get(&SplitterDataKey::Split(7))
-            .unwrap();
+        let updated: SplitRecord = e.as_contract(&contract_id, || {
+            e.storage()
+                .persistent()
+                .set(&SplitterDataKey::Split(7), &split);
+            replace_split_recipient(&e, &sender, 7, &old, &new).unwrap();
+            e.storage()
+                .persistent()
+                .get(&SplitterDataKey::Split(7))
+                .unwrap()
+        });
         assert_eq!(updated.shares.get(0).unwrap().recipient, new);
         assert_eq!(updated.shares.get(0).unwrap().bps, 6_000);
         assert_eq!(updated.shares.get(1).unwrap().bps, 4_000);
@@ -342,11 +356,12 @@ mod tests {
             ],
             distributed: true,
         };
-        e.storage()
-            .persistent()
-            .set(&SplitterDataKey::Split(8), &split);
-
-        let err = replace_split_recipient(&e, &sender, 8, &old, &Address::generate(&e)).unwrap_err();
+        let err = e.as_contract(&contract_id, || {
+            e.storage()
+                .persistent()
+                .set(&SplitterDataKey::Split(8), &split);
+            replace_split_recipient(&e, &sender, 8, &old, &Address::generate(&e)).unwrap_err()
+        });
         assert_eq!(err, SplitterError::AlreadyDistributed);
     }
 }

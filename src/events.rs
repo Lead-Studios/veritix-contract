@@ -4,7 +4,7 @@ use soroban_sdk::{contractevent, symbol_short, Address, Bytes, Env};
 ///
 /// Topics are `["mint", to: Address]` and the data is `[amount: i128]`, the
 /// shape indexers subscribe to for a supply increase.
-#[contractevent(data_format = "vec")]
+#[contractevent(data_format = "single-value")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Mint {
     #[topic]
@@ -15,8 +15,8 @@ pub struct Mint {
 /// Tokens moved from `from` to `to`.
 ///
 /// Topics are `["transfer", from: Address, to: Address]` and the data is
-/// `[amount: i128]`, the shape every SEP-41 wallet already understands.
-#[contractevent(data_format = "vec")]
+/// `amount: i128`, the shape every SEP-41 wallet already understands.
+#[contractevent(data_format = "single-value")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Transfer {
     #[topic]
@@ -33,7 +33,7 @@ pub struct Transfer {
 /// clawbacks by the account that performed them, and a clawback stays distinct
 /// from a burn: an admin recovery and a holder's own burn both reduce supply,
 /// and the two must be tellable apart.
-#[contractevent(data_format = "vec")]
+#[contractevent(data_format = "single-value")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Clawback {
     #[topic]
@@ -191,7 +191,7 @@ pub struct MultiEscrowRefunded {
 ///
 /// Topics are `["burn", from: Address]` and the data is `[amount: i128]`, the
 /// SEP-41 burn event shape.
-#[contractevent(data_format = "vec")]
+#[contractevent(data_format = "single-value")]
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Burn {
     #[topic]
@@ -247,10 +247,10 @@ pub fn publish_transfer_with_memo(
     amount: i128,
     memo: &Bytes,
 ) {
+    #[allow(deprecated)]
     e.events()
         .publish((symbol_short!("transfer"), from, to), (amount, memo));
 }
-
 
 /// Protocol fee parameters were updated by `admin`.
 ///

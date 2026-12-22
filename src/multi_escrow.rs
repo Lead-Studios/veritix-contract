@@ -10,6 +10,9 @@ use crate::storage_types::{DataKey, MultiEscrowRecord, MultiEscrowStatus};
 use crate::validation::require_positive_amount;
 use soroban_sdk::{token, Address, Env, Vec};
 
+/// Largest number of beneficiaries a single multi-escrow may hold.
+pub const MAX_MULTI_ESCROW_BENEFICIARIES: u32 = 100;
+
 /// Number of multi-escrows created so far, which is also the next id.
 pub fn count(e: &Env) -> u64 {
     e.storage()

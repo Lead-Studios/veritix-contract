@@ -11,9 +11,10 @@ pub fn index_dispute(e: &Env, claimant: &Address, escrow_id: u32) {
         .get(&DataKey::ClaimantDisputes(claimant.clone()))
         .unwrap_or_else(|| Vec::new(e));
     claimant_disputes.push_back(escrow_id);
-    e.storage()
-        .persistent()
-        .set(&DataKey::ClaimantDisputes(claimant.clone()), &claimant_disputes);
+    e.storage().persistent().set(
+        &DataKey::ClaimantDisputes(claimant.clone()),
+        &claimant_disputes,
+    );
 
     let mut all_disputes: Vec<u32> = e
         .storage()
@@ -39,8 +40,10 @@ pub fn dispute_stats(e: &Env) -> (u32, u32, u32) {
     let mut expired = 0u32;
 
     for id in all_disputes.iter() {
-        if let Some(record) =
-            e.storage().persistent().get::<_, DisputeRecord>(&DataKey::Dispute(id))
+        if let Some(record) = e
+            .storage()
+            .persistent()
+            .get::<_, DisputeRecord>(&DataKey::Dispute(id))
         {
             match record.status {
                 DisputeStatus::Open | DisputeStatus::Appealed => open += 1,
@@ -63,8 +66,10 @@ pub fn get_disputes_by_claimant(e: &Env, claimant: &Address) -> Vec<DisputeRecor
 
     let mut out = Vec::new(e);
     for id in ids.iter() {
-        if let Some(record) =
-            e.storage().persistent().get::<_, DisputeRecord>(&DataKey::Dispute(id))
+        if let Some(record) = e
+            .storage()
+            .persistent()
+            .get::<_, DisputeRecord>(&DataKey::Dispute(id))
         {
             out.push_back(record);
         }

@@ -77,6 +77,11 @@ pub fn check_admin(e: &Env, caller: &Address) {
     caller.require_auth();
 }
 
+/// Stores the hard supply cap. Callers must have verified admin authorization.
+pub fn set_max_supply(e: &Env, max_supply: i128) {
+    e.storage().instance().set(&DataKey::MaxSupply, &max_supply);
+}
+
 /// Stores the ledger the contract was initialized on.
 pub fn set_initialized_at(e: &Env, ledger: u32) {
     e.storage()

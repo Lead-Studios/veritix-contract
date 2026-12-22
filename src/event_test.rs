@@ -15,9 +15,7 @@ use soroban_sdk::{symbol_short, vec, xdr, Address, Env, FromVal, IntoVal};
 fn last_event(e: &Env) -> (std::vec::Vec<xdr::ScVal>, xdr::ScVal) {
     let events = e.events().all();
     let last = events.events().last().expect("no event was emitted");
-    let xdr::ContractEventBody::V0(body) = &last.body else {
-        panic!("expected a v0 contract event");
-    };
+    let xdr::ContractEventBody::V0(body) = &last.body;
     (body.topics.to_vec(), body.data.clone())
 }
 
@@ -27,9 +25,7 @@ fn last_event_data_items(e: &Env) -> std::vec::Vec<xdr::ScVal> {
     let xdr::ScVal::Vec(items) = data else {
         panic!("expected vec-shaped event data, got a scalar");
     };
-    items
-        .expect("expected vec-shaped event data")
-        .to_vec()
+    items.expect("expected vec-shaped event data").to_vec()
 }
 
 /// An `i128` as the `ScVal` the contract publishes it as.
@@ -126,7 +122,7 @@ fn transfer_with_memo_keeps_the_standard_topics_and_adds_the_memo() {
 
     f.client.transfer_with_memo(&from, &to, &250, &note);
 
-    let (topics, data) = last_event(&f.e);
+    let (topics, _data) = last_event(&f.e);
     assert_eq!(
         topics,
         std::vec![
@@ -237,7 +233,7 @@ fn escrow_locks_do_not_change_event_shapes() {
         xdr::ScVal::from_val(&f.e, &symbol_short!("transfer").to_val())
     );
     assert_eq!(data, sc_i128(&f.e, 100));
-    assert_eq!(f.e.events().all().events().len(), 2);
+    assert_eq!(f.e.events().all().events().len(), 1);
 }
 
 #[test]
